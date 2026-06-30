@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Hibrit WAF — Canlı Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>🛡️ Hibrit WAF Canlı Dashboard</h1>
+    <p class="subtitle">
+      Bir HTTP isteği gönder — 4 katman (CRS imza, Random Forest, Hibrit Ağırlıklı,
+      Canlı ModSecurity) eşzamanlı olarak değerlendirsin.<br>
+      <small style="color:#fbbf24">⚠ ML modeli CSIC 2010 (İspanyol e-ticaret, <code>/tienda1/...</code>)
+      üzerinde eğitildi. Eğitim dağılımı dışındaki URL'leri (örn. <code>/urunler</code>)
+      olağan dışı sayar — bu, anomali tespitçilerin beklenen davranışıdır.
+      Üretimde modelin kendi trafiğinizle yeniden eğitilmesi gerekir.</small>
+    </p>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>1) İstek Gönder</h2>
+      <div class="form-row">
+        <label>Metod
+          <select id="method">
+            <option>GET</option>
+            <option>POST</option>
+          </select>
+        </label>
+        <label class="grow">URL (tarayıcı bar'ından kopyala — SPA #/route otomatik çevrilir)
+          <input id="url" type="text" placeholder="http://localhost:8081/#/search?q=&lt;script&gt;alert(1)&lt;/script&gt;" value="">
+        </label>
+      </div>
+      <label>Body (POST için)
+        <textarea id="body" rows="2" placeholder=""></textarea>
+      </label>
+      <div class="form-row">
+        <label class="checkbox">
+          <input type="checkbox" id="check-live" checked>
+          Canlı ModSecurity'ye (8081) de gönder
+        </label>
+        <button id="submit-btn">⚡ Değerlendir</button>
+      </div>
+
+      <h3>Hazır payload örnekleri</h3>
+      <div id="presets"></div>
+    </section>
+
+    <section class="panel">
+      <h2>2) Karar Panelleri</h2>
+      <div class="cards" id="result-cards">
+        <div class="card pending" data-layer="crs">
+          <div class="card-h">🔎 CRS Regex (imza)</div>
+          <div class="card-b">— bekleniyor —</div>
+        </div>
+        <div class="card pending" data-layer="ml">
+          <div class="card-h">🌲 Random Forest (ML)</div>
+          <div class="card-b">— bekleniyor —</div>
+        </div>
+        <div class="card pending" data-layer="hybrid">
+          <div class="card-h">⚙️ Hibrit Ağırlıklı (önerilen)</div>
+          <div class="card-b">— bekleniyor —</div>
+        </div>
+        <div class="card pending" data-layer="live">
+          <div class="card-h">🐳 Canlı ModSecurity (Docker)</div>
+          <div class="card-b">— bekleniyor —</div>
+        </div>
+      </div>
+      <div id="translation" style="display:none; background:#1e3a5f; border-left:3px solid #60a5fa; padding:10px 12px; border-radius:6px; margin-top:12px; font-size:12px; line-height:1.6;"></div>
+      <details>
+        <summary>Tetiklenen CRS kuralları</summary>
+        <pre id="crs-matched">—</pre>
+      </details>
+    </section>
+
+    <section class="panel" style="border-left:4px solid #22c55e;">
+      <h2>🚪 Pentester Modu — Juice Shop'u <a href="http://localhost:8081" target="_blank" style="color:#4ade80; font-family:monospace; font-size:18px;">http://localhost:8081</a> üzerinden gez</h2>
+      <p class="subtitle" style="margin-top:-8px;">
+        WAF'taki Nginx (sub_filter) Juice Shop'un her HTML yanıtına dashboard izleme snippet'ini
+        <strong>otomatik enjekte ediyor</strong>. Senin yapacağın tek şey 8081'i normal aç ve gez —
+        her sayfa değişimi, her <code>#/search?q=...</code> bu dashboard'a düşer.
+      </p>
+      <ul style="font-size:12px; color:#cbd5e1; line-height:1.7;">
+        <li><a href="http://localhost:8081" target="_blank" style="color:#60a5fa;">http://localhost:8081</a> aç (snippet HTML'e hazır enjekte)</li>
+        <li>Adres çubuğunda <code>http://localhost:8081/#/search?q=ddddddd</code> yaz → Enter</li>
+        <li>Bu sekmeye dön → <strong>🪝</strong> işaretli kayıt anında görünür</li>
+        <li>Arama kutusunu da kullanırsan → backend XHR'i 🌐 olarak ek kayıt</li>
+      </ul>
+      <details style="margin-top:6px;">
+        <summary>Snippet çalışmazsa el ile yapıştırılacak kod (yedek)</summary>
+        <div style="display:flex; gap:10px; align-items:flex-start; margin-top:6px;">
+          <pre id="snippet" style="flex:1; max-height:60px; overflow:auto; margin:0; font-size:11px;">fetch('http://localhost:5000/api/snippet.js').then(r=&gt;r.text()).then(eval)</pre>
+          <button id="copy-snippet" style="white-space:nowrap;">📋 Kopyala</button>
+        </div>
+        <small style="color:#94a3b8;">F12 → Console → yapıştır → Enter (sayfa yenilenmediği sürece kalır)</small>
+      </details>
+    </section>
+
+    <section class="panel">
+      <h2>3) Canlı Trafik (Form + Tarayıcı + Pasif WAF logları)
+        <span id="passive-status" style="float:right; font-size:12px; font-weight:normal; color:#94a3b8;">
+          🌐 son passive: <span id="last-passive">—</span> · toplam: <span id="passive-count">0</span>
+        </span>
+      </h2>
+      <p class="subtitle" style="margin-top:-8px;">
+        🌐 = pasif WAF logu &nbsp;·&nbsp; 🪝 = tarayıcı hash/route değişimi &nbsp;·&nbsp; 📝 = dashboard form testi
+      </p>
+      <table id="history">
+        <thead>
+          <tr>
+            <th>Saat</th>
+            <th>URL</th>
+            <th>CRS</th>
+            <th>ML p</th>
+            <th>Hibrit</th>
+            <th>Canlı</th>
+            <th>ms</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer>
+    <small>
+      Tez: ModSecurity + OWASP CRS · Random Forest · Hibrit Geç Füzyon ·
+      CSIC 2010 üzerinde eğitilmiştir.
+    </small>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
